@@ -15,14 +15,16 @@
 # launchd runs "run" every 2 hours (LaunchAgent local.wikiviewer-resign, kept
 # with the other agents in ~/obsidian/research/launchd/ and installed by its
 # bin/install-launchagents.sh). A run does nothing until a renewal
-# is due: 5 days after the last success, or when the installed profile has
+# is due: a day after the last success, or when the installed profile has
 # less than 48 hours left. A due run that cannot reach the iPhone (asleep
 # away from Wi-Fi, locked since it restarted) fails, and the next run tries
 # again, reusing the app it already built.
 #
-# Every run, due or not, also checks that Xcode still has its Apple account.
-# Xcode drops it by itself every few days, and a renewal cannot sign without
-# it, so the first run that finds it gone posts a notification.
+# Xcode loses its Apple account by itself every few days, and a renewal cannot
+# sign without it. Only a build shows that the saved sign-in is broken: until
+# then Xcode still lists the account. Renewing daily finds it out while the
+# installed profile has about 6 days left. A notification then repeats once a
+# day until a build signs again.
 #
 # It builds the local "main" branch in its own worktree
 # (~/Library/Application Support/WikiViewerResign/checkout), so uncommitted
@@ -34,7 +36,7 @@
 #   WV_DEVICE                Device name or UDID (default: first paired iPhone)
 #   WV_RESIGN_REF            Git ref to build (default: main)
 #   WV_RESIGN_CONFIGURATION  Build configuration (default: Release)
-#   WV_RESIGN_INTERVAL_DAYS  Renew this long after the last success (default: 5)
+#   WV_RESIGN_INTERVAL_DAYS  Renew this long after the last success (default: 1)
 #   WV_RESIGN_MARGIN_HOURS   Renew when the profile has less left (default: 48)
 #
 # Logs: ~/Library/Logs/WikiViewerResign/ (resign.log, one xcodebuild log per
@@ -44,7 +46,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 REF="${WV_RESIGN_REF:-main}"
 CONFIGURATION="${WV_RESIGN_CONFIGURATION:-Release}"
-INTERVAL_DAYS="${WV_RESIGN_INTERVAL_DAYS:-5}"
+INTERVAL_DAYS="${WV_RESIGN_INTERVAL_DAYS:-1}"
 MARGIN_HOURS="${WV_RESIGN_MARGIN_HOURS:-48}"
 
 STATE_DIR="$HOME/Library/Application Support/WikiViewerResign"
@@ -204,6 +206,7 @@ build() {
     log "error: Xcode did not renew the profile (expires $(fmt "$expiry"))"
     return 1
   fi
+  put signed_out_notified ""
   put built_commit "$commit"
   put built_at "$started"
 }
@@ -262,7 +265,8 @@ notify_if_urgent() {
 }
 
 # Number of Apple accounts Xcode has, from its preferences; empty if unknown.
-# Xcode removes an account by itself when Apple rejects its saved session.
+# An account whose saved sign-in is broken still counts, until a build tries
+# to use it and Xcode removes it.
 xcode_accounts() {
   defaults export com.apple.dt.Xcode - 2>/dev/null | python3 -c '
 import plistlib, sys
@@ -270,12 +274,17 @@ lists = plistlib.loads(sys.stdin.buffer.read()).get("DVTDeveloperAccountManagerA
 print("" if lists is None else sum(len(v) for v in lists.values()))' 2>/dev/null || true
 }
 
-# Logs and notifies once per sign-out, so the account can be added back
-# before the profile runs out rather than when a renewal fails.
+# Logs a sign-out once and notifies once a day while it lasts, so a missed
+# notification does not let the profile run out.
 report_signed_out() {
-  [ -z "$(get signed_out_since)" ] || return 0
-  put signed_out_since "$(now)"
-  log "error: Xcode is signed out; sign in under Xcode > Settings > Accounts"
+  local notified
+  if [ -z "$(get signed_out_since)" ]; then
+    put signed_out_since "$(now)"
+    log "error: Xcode is signed out; sign in under Xcode > Settings > Accounts"
+  fi
+  notified=$(get signed_out_notified)
+  [ -z "$notified" ] || [ $(( $(now) - notified )) -ge 86400 ] || return 0
+  put signed_out_notified "$(now)"
   notify "Xcode is signed out, so the app cannot be re-signed. Sign in under Xcode > Settings > Accounts."
 }
 

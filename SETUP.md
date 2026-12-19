@@ -395,8 +395,8 @@ local `main` branch in its own worktree with Automatic Signing
 (`-allowProvisioningUpdates`), which gets a new 7-day profile, and installs
 it over the copy on the iPhone with `devicectl`, over Wi-Fi when the phone is
 not plugged in. The app keeps its data. A LaunchAgent runs it every 2 hours;
-a run does nothing until a renewal is due, 5 days after the last success or
-when less than 48 hours are left.
+a run does nothing until a renewal is due, a day after the last success or
+when less than 48 hours are left. Each renewal restarts the app on the iPhone.
 
 ```sh
 scripts/resign.sh run --force   # renew now
@@ -410,10 +410,11 @@ one retries with the app it already built; a notification appears when less
 than a day is left.
 
 Xcode sometimes removes its Apple account by itself, a few days after you
-sign in, and then no renewal can sign the app. Every run checks for this, due
-or not, and posts one notification when the account is gone; sign in again
-under **Xcode → Settings → Accounts**. `scripts/resign.sh status` shows the
-account state too. Logs and the xcodebuild output of each build are in
+sign in, and then no renewal can sign the app. Only a build finds this out,
+so the daily renewal does, while the installed app still has about 6 days
+left. A notification then repeats once a day until you sign in again under
+**Xcode → Settings → Accounts**. `scripts/resign.sh status` shows the account
+state too. Logs and the xcodebuild output of each build are in
 `~/Library/Logs/WikiViewerResign/`; the state and the build worktree are in
 `~/Library/Application Support/WikiViewerResign/`.
 
